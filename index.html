@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Twinscan: duplicate article finder</title>
+<meta name="claude:search" content="Twinscan is a browser tool for finding duplicate web articles. It strips boilerplate from HTML files, normalizes text, reports word overlap and word-pair overlap, groups duplicates with evidence, and benchmarks MinHash with LSH against brute force on thousands of generated articles with precision, recall and speedup. Similar to a dedupe or plagiarism checker.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#f7f6f2;--card:#fff;--ink:#1d2528;--mute:#5d686c;--line:#dcdcd4;--accent:#0f6b6b;--exact:#1e7a46;--near:#a05a00;--warn:#8a3b3b;--chip:#ecebe4;color-scheme:light;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14191b;--card:#1c2326;--ink:#e6ebec;--mute:#93a0a4;--line:#2e393d;--accent:#5cc4c4;--exact:#62c98d;--near:#e0a14a;--warn:#e08a8a;--chip:#263034;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#14191b;--card:#1c2326;--ink:#e6ebec;--mute:#93a0a4;--line:#2e393d;--accent:#5cc4c4;--exact:#62c98d;--near:#e0a14a;--warn:#e08a8a;--chip:#263034;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Georgia,"Iowan Old Style",serif}
+main{max-width:980px;margin:0 auto;padding:28px 18px 60px}
+h1{font-size:1.9rem;margin:0 0 4px;letter-spacing:-.01em}
+h2{font-size:1.2rem;margin:34px 0 10px}
+p.lede{color:var(--mute);margin:0 0 20px;max-width:62ch}
+.sans,button,input,table,.chip{font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center}
+button,label.btn{background:var(--accent);color:var(--bg);border:0;border-radius:6px;padding:9px 14px;font-size:.92rem;cursor:pointer;font-weight:600}
+button.alt,label.btn.alt{background:transparent;color:var(--accent);border:1px solid var(--accent)}
+button:focus-visible,label.btn:focus-within,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+.ctl{font-size:.88rem;color:var(--mute)}
+.ctl b{color:var(--ink)}
+input[type=range]{vertical-align:middle;width:140px}
+input[type=number]{width:64px;padding:4px;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:4px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.88rem}
+th,td{text-align:left;padding:7px 9px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--mute);font-weight:600}
+.chip{display:inline-block;padding:1px 8px;border-radius:99px;background:var(--chip);font-size:.78rem}
+.ok{color:var(--exact)}.near{color:var(--near)}.bad{color:var(--warn)}
+.group{margin-bottom:16px}
+.group h3{margin:0 0 6px;font-size:1.02rem}
+.pair{border-top:1px solid var(--line);padding:12px 0}
+.pair:first-of-type{border-top:0}
+.bar{height:6px;background:var(--chip);border-radius:3px;overflow:hidden;margin:4px 0 6px;max-width:260px}
+.bar i{display:block;height:100%;background:var(--accent)}
+.words{font-size:.84rem;color:var(--mute)}
+.words code{background:var(--chip);color:var(--ink);padding:0 4px;border-radius:3px;margin-right:3px;font-size:.8rem}
+details{margin-top:6px;font-size:.86rem}
+details pre{white-space:pre-wrap;background:var(--chip);padding:8px;border-radius:5px;margin:6px 0 0;font-family:ui-monospace,Menlo,monospace;font-size:.78rem}
+.empty{color:var(--mute);padding:10px 0}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,600;1,6..72,400&family=Instrument+Sans:wght@400;500;600&display=swap">
+<style>
+:root,:root:not([data-theme="dark"]){--bg:#f3efe6;--card:#fffdf8;--ink:#1b2433;--mute:#66707f;--line:#e0d9c8;--accent:#23407a;--exact:#2c7a54;--near:#b4620f;--warn:#a2453f;--chip:#ebe5d4;--mark:#ffe27a;--markink:#3a2f00}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#0f1520;--card:#172030;--ink:#eae6da;--mute:#9aa4b5;--line:#2a3550;--accent:#9db9ff;--exact:#6fd3a0;--near:#f0b562;--warn:#f09a94;--chip:#222d44;--mark:#6b5a12;--markink:#fff3c4}}
+:root[data-theme="dark"]{--bg:#0f1520;--card:#172030;--ink:#eae6da;--mute:#9aa4b5;--line:#2a3550;--accent:#9db9ff;--exact:#6fd3a0;--near:#f0b562;--warn:#f09a94;--chip:#222d44;--mark:#6b5a12;--markink:#fff3c4}
+body{font-family:Newsreader,Georgia,serif;font-size:18px;background:var(--bg);background-image:radial-gradient(circle at 12% -10%,color-mix(in srgb,var(--mark) 35%,transparent),transparent 40%)}
+.sans,button,input,table,.chip{font-family:"Instrument Sans",system-ui,sans-serif}
+main{max-width:1020px;padding-top:40px}
+.hero{display:grid;grid-template-columns:1.1fr .9fr;gap:36px;align-items:center;margin-bottom:30px}
+@media(max-width:760px){.hero{grid-template-columns:1fr}}
+h1{font-size:clamp(2.2rem,5vw,3.4rem);line-height:1.04;font-weight:600;letter-spacing:-.02em;margin:0 0 14px}
+h2{font-size:1.5rem;font-weight:600;margin:44px 0 12px;letter-spacing:-.01em}
+p.lede{font-size:1.08rem;color:var(--mute)}
+.spec{position:relative;height:190px}
+.spec p{position:absolute;margin:0;width:82%;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:14px 16px;font-size:.98rem;line-height:1.5;box-shadow:0 12px 30px -18px rgba(20,30,50,.35)}
+.spec p:first-child{top:0;left:0;transform:rotate(-1.8deg)}
+.spec p.b{bottom:0;right:0;transform:rotate(1.4deg)}
+mark{background:var(--mark);color:var(--markink);padding:0 2px;border-radius:2px}
+.panel{border-radius:10px;border-color:var(--line);box-shadow:0 1px 0 var(--line)}
+button,label.btn{background:var(--accent);color:var(--card);border-radius:99px;padding:10px 20px;font-size:.95rem}
+button.alt,label.btn.alt{background:transparent;color:var(--accent);border:1.5px solid var(--accent)}
+input[type=range]{accent-color:var(--accent)}
+th{font-size:.76rem;letter-spacing:.02em;border-bottom:1.5px solid var(--ink)}
+tr:last-child td{border-bottom:0}
+.group{border-left:5px solid var(--accent);padding:20px 22px}
+.group h3{font-size:1.25rem;font-weight:600;margin:0 0 8px}
+.pair{display:flex;gap:18px;padding:16px 0}
+.pair .score{font-family:Newsreader,Georgia,serif;font-size:3rem;line-height:1;font-weight:600;min-width:92px;color:var(--accent)}
+.pair.exact .score{color:var(--exact)}
+.pair.reordered .score,.pair.different .score{color:var(--near)}
+.score small{font-size:1.2rem;margin-left:2px}
+.pbody{flex:1;min-width:0}
+.pt{font-size:1rem;margin-bottom:2px}
+.bar{height:8px;max-width:340px;border-radius:99px}
+.bar i{border-radius:99px;background:var(--accent)}
+.pair.exact .bar i{background:var(--exact)}
+.words{font-size:.88rem;line-height:1.9}
+.words code{font-family:inherit;background:var(--chip);border-radius:99px;padding:1px 9px}
+.words.sh code{background:var(--mark);color:var(--markink)}
+.bm h3{font-size:1.05rem;margin:14px 0 4px}.bm p{margin:6px 0;font-size:.95rem}.bm textarea{width:100%;height:110px;font:12px ui-monospace,Menlo,monospace;background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px}
+.big{font-size:2.4rem;font-weight:600;color:var(--accent);line-height:1.1}
+[hidden]{display:none!important}
+.bar0{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;padding:6px 0 20px;border-bottom:1px solid var(--line);margin-bottom:32px}
+.brand{display:flex;align-items:center;gap:10px;font-weight:600;font-size:1.3rem;letter-spacing:-.01em}
+.brand svg{width:32px;height:32px}
+nav.tabs{display:flex;gap:4px;font-family:"Instrument Sans",system-ui,sans-serif}
+nav.tabs a{padding:8px 16px;border-radius:99px;color:var(--mute);text-decoration:none;font-size:.95rem}
+nav.tabs a:hover{color:var(--ink)}
+nav.tabs a[aria-current=page]{background:var(--accent);color:var(--card)}
+nav.tabs a:focus-visible,.brand:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.h1s{font-size:clamp(2rem,4.5vw,2.8rem);line-height:1.08;font-weight:600;letter-spacing:-.02em;margin:0 0 10px}
+.steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px;margin:14px 0}
+.step{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:16px}
+.step .n{font:600 1.9rem Newsreader,Georgia,serif;color:var(--accent);display:block;line-height:1}
+.step h3{margin:6px 0 6px;font-size:1.1rem}.step p{margin:0;font-size:.92rem;color:var(--mute);font-family:"Instrument Sans",system-ui,sans-serif}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.two .panel p{margin:6px 0;font-size:.95rem}
+svg.curve{width:100%;max-width:640px;height:auto;display:block}
+.cv-ax{stroke:var(--line);stroke-width:1}.cv-line{fill:none;stroke:var(--accent);stroke-width:3}.cv-mid{stroke:var(--near);stroke-width:2;stroke-dasharray:5 4}.cv-t{fill:var(--mute);font:12px "Instrument Sans",system-ui,sans-serif}
+footer.foot0{margin-top:60px;padding-top:18px;border-top:1px solid var(--line);color:var(--mute);font-size:.88rem;font-family:"Instrument Sans",system-ui,sans-serif}
+@media(max-width:560px){.pair{flex-direction:column;gap:6px}}
+.score em{display:block;font:normal .72rem "Instrument Sans",system-ui,sans-serif;color:var(--mute);margin-top:2px}
+.score b{display:block;font-size:1.6rem;color:var(--ink);margin-top:10px}
+select{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:6px;padding:4px 6px;font-family:inherit;font-size:.88rem}
+</style>
+</head>
+<body>
+<main>
+<div class="bar0"><a class="brand" href="#detector" style="color:inherit;text-decoration:none"><svg viewBox="0 0 32 32" aria-hidden="true"><rect x="2" y="6" width="17" height="22" rx="3" fill="none" stroke="var(--accent)" stroke-width="2.5"/><rect x="13" y="4" width="17" height="22" rx="3" fill="var(--mark)" stroke="var(--accent)" stroke-width="2.5"/></svg>Twinscan</a>
+<nav class="tabs" aria-label="Sections"><a href="#detector">Detector</a><a href="#benchmark">Benchmark</a><a href="#method">Method</a></nav></div>
+<section id="v-detector">
+<header class="hero">
+<div>
+<h1>Spot the same story, told twice.</h1>
+<p class="lede">Drop in HTML files and see which articles repeat each other. Each file is stripped to its text, normalized, and compared, and every match comes with the words that prove it.</p>
+</div>
+<div class="spec" aria-hidden="true">
+<p>The city council <mark>approved a plan</mark> on Tuesday to add <mark>40 kilometres</mark> of protected bike lanes by 2028.</p>
+<p class="b"><mark>40 kilometres</mark> of protected bike lanes will be added by 2028, after the council <mark>approved a plan</mark> on Tuesday.</p>
+</div>
+</header>
+
+<div class="panel">
+  <div class="row">
+    <label class="btn">Choose HTML files<input id="files" type="file" accept=".html,.htm,text/html" multiple></label>
+    <button class="alt" id="sample">Load sample set</button>
+  </div>
+  <div class="row" style="margin-top:14px">
+    <span class="ctl">Word overlap ≥ <b id="thv">70%</b> <input id="th" type="range" min="30" max="100" value="70"></span>
+    <span class="ctl">Word-pair overlap ≥ <b id="thbv">50%</b> <input id="thb" type="range" min="10" max="100" value="50"></span>
+    <span class="ctl">Near duplicate when <select id="mode"><option value="word">word overlap passes</option><option value="bigram">word-pair overlap passes</option><option value="both" selected>both pass</option><option value="either">either passes</option></select></span>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <span class="ctl">Short article: fewer than <input id="minw" type="number" min="1" max="200" value="15"> words</span>
+    <span class="ctl">Short articles <select id="shortrule"><option value="exact" selected>match only if exact</option><option value="never">are never grouped</option></select></span>
+  </div>
+</div>
+
+<div id="out"></div>
+
+</section>
+
+<section id="v-benchmark" hidden>
+<h1 class="h1s">Does LSH keep up with brute force?</h1>
+<p class="lede">Run both methods on thousands of generated articles and score them against a ground-truth file.</p>
+<div class="panel bm">
+<p>Builds a synthetic news corpus of HTML pages with navigation, sidebars and footers, plus a ground-truth file saying which pages are copies. It then finds duplicates twice, by comparing every pair and by MinHash with locality-sensitive hashing (LSH). Both use word shingles, union-find and the same threshold, and are scored against the truth file.</p>
+<div class="row sans">
+<span class="ctl">Articles <input id="bn" type="number" min="200" max="20000" value="5000" style="width:80px"></span>
+<span class="ctl">Shingle words <input id="bk" type="number" min="1" max="6" value="3"></span>
+<span class="ctl">Bands <input id="bb" type="number" min="1" max="128" value="32"></span>
+<span class="ctl">Rows per band <input id="br" type="number" min="1" max="16" value="4"></span>
+<span class="ctl">Jaccard threshold <input id="bth" type="number" min="0.1" max="1" step="0.05" value="0.5" style="width:70px"></span>
+<span class="ctl"><label><input id="bstrip" type="checkbox" checked> Strip boilerplate</label></span>
+<span class="ctl"><label><input id="bver" type="checkbox" checked> Verify LSH candidates exactly</label></span>
+<button id="brun">Run benchmark</button>
+</div>
+<p class="words sans" id="bstat" role="status">Brute force on 5,000 articles makes 12.5 million comparisons and can take 10 to 40 seconds.</p>
+<div id="bout"></div>
+<h3>Boilerplate heuristic: dominant clean-text subtree</h3>
+<p>1. Remove scripts, styles and forms. 2. Score every element by its link-free text length multiplied by (1 − link density). 3. Starting at the body, move into the child that holds at least 80% of its parent’s score, and stop when no child does. 4. Inside that node, delete any block where more than half the text is link text.</p>
+<p>Why: menus, related-story lists and footers are made of short link text, while the article is long, contiguous and mostly plain text. That works without class names or tag names, which differ on every site. At 80%, a lower value would descend into a single paragraph and drop the rest of the story. A higher value would stop at a wrapper that still includes the sidebar. Known weakness: a very short article beside a long plain-text footer, where the footer can dominate. Run with and without the “Strip boilerplate” box to see the effect on precision and recall.</p>
+<details><summary class="sans">Ground-truth file (id, cluster) and upload your own</summary>
+<p class="words sans">Articles with the same cluster number are true duplicates. Copy this into a .csv file, edit it if you like, and upload it to score the last run against your labels.</p>
+<textarea id="gt" readonly aria-label="Ground truth CSV"></textarea>
+<div class="row" style="margin-top:8px"><label class="btn alt">Upload ground truth CSV<input id="gtfile" type="file" accept=".csv,text/csv,text/plain"></label></div>
+</details>
+</div>
+</section>
+
+<section id="v-method" hidden>
+<h1 class="h1s">How Twinscan finds repeats</h1>
+<p class="lede">Four steps turn raw pages into groups of duplicates, each with the evidence behind it.</p>
+<div class="steps">
+<div class="step"><span class="n">1</span><h3>Extract</h3><p>Finds the block that holds most of the link-free text and drops menus, sidebars and footers.</p></div>
+<div class="step"><span class="n">2</span><h3>Normalize</h3><p>Lowercases, removes punctuation and collapses whitespace, so formatting changes disappear.</p></div>
+<div class="step"><span class="n">3</span><h3>Compare</h3><p>Scores each pair with word overlap and word-pair overlap, and checks for exact and reordered copies.</p></div>
+<div class="step"><span class="n">4</span><h3>Group</h3><p>Union-find joins matches transitively: if A matches B and B matches C, all three share a group.</p></div>
+</div>
+
+<h2>Two ways to measure overlap</h2>
+<div class="two">
+<div class="panel"><b>Word overlap (Jaccard)</b><p>Shared distinct words divided by all distinct words across both articles. “Bridge closed for repairs” against “Bridge closed for repairs today” shares 4 of 5 words, so 80%.</p><p>It ignores order, so a shuffled copy scores 100%.</p></div>
+<div class="panel"><b>Word-pair overlap</b><p>The same score on neighbouring word pairs. Reordering breaks the pairs, so this score falls when the words are the same but the sentences are shuffled.</p><p>Using both, and choosing how they combine, separates edited copies from reordered ones.</p></div>
+</div>
+
+<h2>Edge cases</h2>
+<div class="panel scroll"><table><tr><th>Case</th><th>What happens</th></tr>
+<tr><td>Same text, different whitespace or case</td><td>Normalization makes the text identical, so it is an exact duplicate.</td></tr>
+<tr><td>Same words, different order</td><td>Word overlap is 100% and word-pair overlap is low. It is labelled as reordered and still grouped.</td></tr>
+<tr><td>Short article</td><td>Below the minimum length, only exact copies are grouped. Other overlaps are listed as possible matches.</td></tr>
+<tr><td>Empty page</td><td>Skipped and reported.</td></tr>
+<tr><td>Menus, footers, sidebars</td><td>Removed before comparing, so shared site chrome does not cause false matches.</td></tr>
+</table></div>
+
+<h2>Why LSH is faster</h2>
+<p class="lede">Each article gets a fingerprint of numbers (MinHash). Fingerprints are cut into bands, and only articles that match in at least one band are compared. More bands catch more duplicates but compare more pairs. More rows per band is stricter. The curve shows the chance that two articles become candidates at each true similarity.</p>
+<div class="panel">
+<div class="row sans"><span class="ctl">Bands <b id="mbv">32</b> <input id="mb" type="range" min="4" max="128" value="32"></span><span class="ctl">Rows per band <b id="mrv">4</b> <input id="mr" type="range" min="1" max="12" value="4"></span></div>
+<svg class="curve" id="curve" viewBox="0 0 620 260" role="img" aria-label="Probability that two articles become candidates, by true similarity"></svg>
+</div>
+
+<h2>Boilerplate heuristic and limits</h2>
+<div class="two">
+<div class="panel"><b>Dominant clean-text subtree</b><p>Score each element by link-free text times (1 − link density), descend into the child holding at least 80% of its parent’s score, then delete blocks that are mostly links. It needs no class names, so it works across sites.</p></div>
+<div class="panel"><b>Known limits</b><p>A very short article next to a long plain-text footer can be mistaken for the footer. LSH can miss some true duplicates near the threshold. The benchmark corpus is synthetic, so real-world numbers will differ.</p></div>
+</div>
+</section>
+
+<footer class="foot0">Twinscan runs entirely in your browser. Files are read locally and never uploaded.</footer>
+</main>
+
+<script>
+"use strict";
+var DOCS=[],ALLP=[],STRIP=true;
+var $=function(s){return document.querySelector(s)};
+function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]})}
+
+/* 1. Extract */
+function extract(name,html){
+  var d=new DOMParser().parseFromString(html,"text/html");
+  if(STRIP)d.querySelectorAll("script,style,noscript,nav,header,footer,aside,form,iframe,svg").forEach(function(n){n.remove()});
+  var root=(STRIP?mainNode(d):d.body)||d.body;
+  var h=d.querySelector("h1");
+  var title=(h&&h.textContent.trim())||(d.title||"").trim()||"(no title)";
+  var raw=root?(root.textContent||""):"";
+  return {name:name,title:title,raw:raw};
+}
+/* 2. Normalize */
+function normalize(t){
+  return t.normalize("NFKC").toLowerCase()
+    .replace(/[\u2018\u2019]/g,"'").replace(/'/g,"")
+    .replace(/[^\p{L}\p{N}\s]/gu," ")
+    .replace(/\s+/g," ").trim();
+}
+function hash(s){var h=5381;for(var i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))|0;return (h>>>0).toString(16)}
+function prep(d,minw){
+  d.norm=normalize(d.raw);
+  d.words=d.norm?d.norm.split(" "):[];
+  d.set=new Set(d.words);
+  d.bi=new Set();for(var i=0;i<d.words.length-1;i++)d.bi.add(d.words[i]+" "+d.words[i+1]);
+  d.sorted=d.words.slice().sort().join(" ");
+  d.hash=hash(d.norm);
+  d.status=d.words.length===0?"empty":(d.words.length<minw?"short":"ok");
+  return d;
+}
+/* 3. Compare */
+function jac(a,b){
+  if(!a.size&&!b.size)return 0;
+  var n=0;a.forEach(function(x){if(b.has(x))n++});
+  return n/(a.size+b.size-n);
+}
+function compare(a,b){
+  var shared=[],onlyA=[],onlyB=[];
+  a.set.forEach(function(w){(b.set.has(w)?shared:onlyA).push(w)});
+  b.set.forEach(function(w){if(!a.set.has(w))onlyB.push(w)});
+  var kind="different";
+  if(a.norm===b.norm)kind="exact";
+  else if(a.sorted===b.sorted)kind="reordered";
+  return {a:a,b:b,kind:kind,word:jac(a.set,b.set),bigram:jac(a.bi,b.bi),shared:shared,onlyA:onlyA,onlyB:onlyB};
+}
+/* 4. Group */
+function run(){
+  var minw=+$("#minw").value||15, th=+$("#th").value/100, thb=+$("#thb").value/100;
+  var mode=$("#mode").value, shortrule=$("#shortrule").value;
+  $("#thv").textContent=Math.round(th*100)+"%";
+  $("#thbv").textContent=Math.round(thb*100)+"%";
+  DOCS.forEach(function(d){prep(d,minw)});
+  var usable=DOCS.filter(function(d){return d.status!=="empty"});
+  var parent=DOCS.map(function(_,i){return i});
+  function find(i){while(parent[i]!==i){parent[i]=parent[parent[i]];i=parent[i]}return i}
+  var pairs=[],lowConf=[],allp=[];ALLP=allp;
+  for(var i=0;i<DOCS.length;i++)for(var j=i+1;j<DOCS.length;j++){
+    var a=DOCS[i],b=DOCS[j];
+    if(a.status==="empty"||b.status==="empty")continue;
+    var c=compare(a,b);c.i=i;c.j=j;
+    var short=a.status==="short"||b.status==="short";
+    c.passW=c.word>=th;c.passB=c.bigram>=thb;
+    var pass=mode==="word"?c.passW:mode==="bigram"?c.passB:mode==="both"?(c.passW&&c.passB):(c.passW||c.passB);
+    var match=c.kind!=="different"||pass;
+    var allowed=!short||(shortrule==="exact"&&c.kind==="exact");
+    if(!match)c.verdict="Different";
+    else if(!allowed){c.verdict="Not grouped: short article (under "+minw+" words)";if(shortrule==="exact")lowConf.push(c)}
+    else{parent[find(i)]=find(j);pairs.push(c);c.verdict=c.kind==="exact"?"Grouped: exact duplicate":c.kind==="reordered"?"Grouped: same words, reordered":"Grouped: near duplicate"}
+    allp.push(c);
+  }
+  var groups={};
+  DOCS.forEach(function(d,i){var r=find(i);(groups[r]=groups[r]||[]).push(i)});
+  var multi=Object.keys(groups).map(function(k){return groups[k]}).filter(function(g){return g.length>1});
+  render(multi,pairs,lowConf,th);
+}
+function badge(c){
+  if(c.kind==="exact")return '<span class="ok"><b>Exact duplicate</b></span> after normalizing';
+  if(c.kind==="reordered")return '<span class="near"><b>Same words, different order</b></span>';
+  return '<span class="near"><b>Near duplicate</b></span>';
+}
+function chips(arr){return arr.length?arr.slice(0,14).map(function(w){return"<code>"+esc(w)+"</code>"}).join("")+(arr.length>14?" +"+(arr.length-14)+" more":""):"none"}
+function pairHTML(c){
+  return '<div class="pair sans '+c.kind+'"><div class="score">'+Math.round(c.word*100)+'<small>%</small><em>word overlap</em><b>'+Math.round(c.bigram*100)+'%</b><em>word-pair overlap</em></div><div class="pbody"><div class="pt"><b>'+esc(c.a.name)+'</b> vs <b>'+esc(c.b.name)+'</b></div><div>'+badge(c)+'</div>'
+  +'<div class="bar" title="word overlap"><i style="width:'+Math.round(c.word*100)+'%"></i></div>'
+  +'<div class="words">Overlap <b>'+(c.word*100).toFixed(0)+'%</b> ('+c.shared.length+' shared of '+(c.shared.length+c.onlyA.length+c.onlyB.length)+' distinct words). Word-pair overlap <b>'+(c.bigram*100).toFixed(0)+'%</b>'
+  +(c.kind==="reordered"?' — identical word sets but different order; the word-pair score shows the change.':'')+'</div>'
+  +(c.kind==="exact"?'':'<div class="words">Only in '+esc(c.a.name)+': '+chips(c.onlyA)+'</div><div class="words">Only in '+esc(c.b.name)+': '+chips(c.onlyB)+'</div>')
+  +'<div class="words sh">Shared: '+chips(c.shared)+'</div></div></div>';
+}
+function render(multi,pairs,low,th){
+  var h='';
+  h+='<h2>Documents</h2><div class="panel scroll"><table><tr><th>File</th><th>Title</th><th>Words</th><th>Status</th><th>Fingerprint</th></tr>';
+  DOCS.forEach(function(d){
+    var st=d.status==="ok"?'<span class="ok">ready</span>':d.status==="short"?'<span class="near">short, low confidence</span>':'<span class="bad">empty, skipped</span>';
+    h+='<tr><td>'+esc(d.name)+'</td><td>'+esc(d.title)+'</td><td>'+d.words.length+'</td><td>'+st+'</td><td class="chip">'+(d.status==="empty"?"-":d.hash)+'</td></tr>';
+  });
+  h+='</table></div>';
+  h+='<h2>Duplicate groups ('+multi.length+')</h2>';
+  if(!multi.length)h+='<div class="empty">No duplicates found at this threshold.</div>';
+  multi.forEach(function(g,n){
+    var ids=new Set(g);
+    h+='<div class="panel group"><h3>Group '+(n+1)+': '+g.map(function(i){return esc(DOCS[i].name)}).join(", ")+'</h3>';
+    pairs.filter(function(c){return ids.has(c.i)&&ids.has(c.j)}).forEach(function(c){h+=pairHTML(c)});
+    h+='<details><summary class="sans">Show normalized text</summary>'+g.map(function(i){return'<pre><b>'+esc(DOCS[i].name)+'</b>\n'+esc(DOCS[i].norm)+'</pre>'}).join("")+'</details></div>';
+  });
+  if(low.length){
+    h+='<h2>Possible matches, not grouped</h2><p class="lede">One or both files are short, so overlap can be a coincidence. Raise confidence by checking them by hand.</p><div class="panel">';
+    low.forEach(function(c){h+=pairHTML(c)});
+    h+='</div>';
+  }
+  if(ALLP.length){
+    h+='<h2>All comparisons</h2><div class="panel scroll"><table><tr><th>Pair</th><th>Word overlap</th><th>Word-pair overlap</th><th>Result</th></tr>';
+    ALLP.slice().sort(function(x,y){return y.word-x.word}).forEach(function(c){
+      h+='<tr><td>'+esc(c.a.name)+' vs '+esc(c.b.name)+'</td><td'+(c.passW?' class="ok"':'')+'>'+(c.word*100).toFixed(0)+'%</td><td'+(c.passB?' class="ok"':'')+'>'+(c.bigram*100).toFixed(0)+'%</td><td>'+esc(c.verdict)+'</td></tr>';
+    });
+    h+='</table></div><p class="words sans">Green means that measure passed its threshold. Exact and reordered copies are always matches.</p>';
+  }
+  var emp=DOCS.filter(function(d){return d.status==="empty"});
+  if(emp.length)h+='<p class="words sans">Skipped (no extractable text): '+emp.map(function(d){return esc(d.name)}).join(", ")+'.</p>';
+  $("#out").innerHTML=h;
+}
+
+/* Inputs */
+$("#files").addEventListener("change",function(e){
+  var fs=Array.prototype.slice.call(e.target.files);
+  Promise.all(fs.map(function(f){return f.text().then(function(t){return extract(f.name,t)})})).then(function(r){DOCS=r;run()});
+});
+$("#th").addEventListener("input",function(){if(DOCS.length)run()});
+["minw","thb","mode","shortrule"].forEach(function(id){$("#"+id).addEventListener("input",function(){if(DOCS.length)run()})});
+
+/* Samples */
+function page(title,body){return'<html><head><title>Site | '+title+'</title><style>.x{}</style></head><body><nav>Home News Sport</nav><article><h1>'+title+'</h1>'+body+'</article><footer>Copyright 2026. All rights reserved.</footer></body></html>'}
+var P1="The city council approved a plan on Tuesday to add 40 kilometres of protected bike lanes by 2028. Officials said the project will cost 12 million dollars and will be funded by a regional transport grant. Residents will be able to comment on the route during a public hearing next month.";
+var SAMPLES=[
+ ["01-original.html",page("Council approves bike lane plan","<p>"+P1+"</p>")],
+ ["02-whitespace.html",page("Council approves bike lane plan","<p>The city   council approved a plan on Tuesday\n\n to add 40 kilometres of protected   bike lanes by 2028.</p>\n<p>OFFICIALS SAID the project will cost 12 million dollars, and will be funded by a regional transport grant.\tResidents will be able to comment on the route during a public hearing next month!</p>")],
+ ["03-reordered.html",page("Bike lane plan approved by council","<p>Residents will be able to comment on the route during a public hearing next month. Officials said the project will cost 12 million dollars and will be funded by a regional transport grant. The city council approved a plan on Tuesday to add 40 kilometres of protected bike lanes by 2028.</p>")],
+ ["04-near-duplicate.html",page("Council backs bike lanes","<p>The city council approved a plan on Tuesday to add 40 kilometres of protected bike lanes by 2028. Officials said the project will cost 12 million dollars and will be paid for by a regional transport grant. Residents can comment on the route at a public hearing next month.</p>")],
+ ["05-short-a.html",page("Bridge closed","<p>Bridge closed for repairs.</p>")],
+ ["06-short-b.html",page("Bridge shut","<p>Bridge closed for repairs today.</p>")],
+ ["07-empty.html","<html><head><title>Empty</title></head><body><nav>Home</nav><footer>Footer only</footer></body></html>"],
+ ["08-unrelated.html",page("Local team wins final","<p>The home side won the regional final 3 to 1 on Saturday after two late goals from the substitute striker. The coach praised the defence and said the squad would rest before the national qualifiers begin in the spring.</p>")]
+];
+$("#sample").addEventListener("click",function(){
+  DOCS=SAMPLES.map(function(s){return extract(s[0],s[1])});run();
+});
+
+/* ===== Boilerplate: dominant clean-text subtree ===== */
+function txtLen(e){return (e.textContent||"").replace(/\s+/g," ").trim().length}
+function linkLen(e){var l=0;Array.prototype.forEach.call(e.querySelectorAll("a"),function(a){l+=txtLen(a)});return l}
+function cleanScore(e){var t=txtLen(e);if(!t)return 0;var l=linkLen(e);return Math.max(0,t-l)*(1-l/t)}
+function mainNode(doc){
+  var n=doc.body;if(!n)return null;
+  while(true){
+    var tot=cleanScore(n),best=null,bv=0;
+    Array.prototype.forEach.call(n.children,function(c){var v=cleanScore(c);if(v>bv){bv=v;best=c}});
+    if(best&&tot>0&&bv>=0.8*tot)n=best;else break;
+  }
+  Array.prototype.slice.call(n.querySelectorAll("div,ul,ol,section,table,p,li")).forEach(function(e){
+    if(!e.parentNode)return;var t=txtLen(e),l=linkLen(e);
+    if(t&&l&&l/t>0.5)e.parentNode.removeChild(e);
+  });
+  return n;
+}
+
+/* ===== Benchmark ===== */
+var BP_WORDS="home about contact privacy terms careers sitemap subscribe login register trending popular sport weather video podcasts newsletter advertise cookies help support follow share".split(" "),BPSET=new Set(BP_WORDS),BM={over:null},LAST=null;
+function rng(s){return function(){s|=0;s=s+0x6D2B79F5|0;var t=Math.imul(s^s>>>15,1|s);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function tick(){return new Promise(function(r){setTimeout(r,0)})}
+function pickBP(R){return BP_WORDS[R()*BP_WORDS.length|0]}
+function genVocab(R,n){var C="bdfgklmnprstvz",V="aeiou",s=new Set();while(s.size<n){var w="";for(var k=0;k<3;k++)w+=C[R()*C.length|0]+V[R()*5|0];s.add(w)}return Array.from(s)}
+function sentences(w,R,f){
+  var ps=[],cur=[],i=0,sn=0;
+  while(i<w.length){var n=f?6+(R()*6|0):8+(R()*8|0),ch=w.slice(i,i+n).join(" ");i+=n;
+    ch=ch.charAt(0).toUpperCase()+ch.slice(1);if(f&&(sn&1))ch=ch.toUpperCase();
+    cur.push(ch+(f&&(sn%3===1)?"!":"."));sn++;
+    if(cur.length===3||i>=w.length){ps.push("<p>"+cur.join(f?"\n   ":" ")+"</p>");cur=[]}}
+  return ps.join("\n");
+}
+function genCorpus(N,seed){
+  var R=rng(seed),V=genVocab(R,30000),SITES=[],items=[],i,q;
+  function words(n){var a=[];for(var k=0;k<n;k++)a.push(V[R()*V.length|0]);return a}
+  function links(list){return list.map(function(x){return '<li><a href="#">'+x+'</a></li>'}).join("")}
+  for(var s=0;s<4;s++){var nav=[],sd=[],ft=[],sp=[];for(i=0;i<12;i++)nav.push(pickBP(R)+" "+pickBP(R));for(i=0;i<5;i++)sd.push(pickBP(R)+" "+pickBP(R));for(i=0;i<10;i++)sp.push(pickBP(R));for(i=0;i<14;i++)ft.push(pickBP(R));SITES.push({nav:nav,side:sd,sideText:sp.join(" "),foot:ft.join(" ")})}
+  var cl=0;
+  while(items.length<N){
+    var base=words(50+(R()*110|0)),c=cl++,site=R()*4|0;
+    items.push({w:base,c:c,s:site,f:0});
+    var u=R();
+    if(u<0.12){var nv=1+(R()*3|0);
+      for(var v=0;v<nv&&items.length<N;v++){var t=R(),w=base.slice(),f=0;
+        if(t<0.35)f=1;else{var rate=t<0.75?0.03:0.08;for(q=0;q<w.length;q++)if(R()<rate)w[q]=V[R()*V.length|0]}
+        items.push({w:w,c:c,s:R()<0.5?site:R()*4|0,f:f})}}
+    else if(u<0.15&&items.length<N){var w2=words(50+(R()*110|0));for(q=0;q<25;q++)w2[q]=base[q];items.push({w:w2,c:cl++,s:site,f:0})}
+  }
+  for(i=items.length-1;i>0;i--){var j=R()*(i+1)|0,tmp=items[i];items[i]=items[j];items[j]=tmp}
+  var out={ids:[],html:[],truth:[],nw:[]};
+  items.forEach(function(it,k){
+    var s=SITES[it.s];
+    out.ids.push("a"+String(k+1).padStart(5,"0"));out.truth.push(it.c);out.nw.push(it.w.length);
+    out.html.push('<html><head><title>story</title></head><body><div class="top"><ul>'+links(s.nav)+'</ul></div><div class="wrap"><div class="side"><p>'+s.sideText+'</p><ul>'+links(s.side)+'</ul></div><div class="story">'+sentences(it.w,R,it.f)+'</div></div><div class="foot">'+s.foot+' <a href="#">top</a></div></body></html>');
+  });
+  return out;
+}
+function hash32(s){var h=2166136261;for(var i=0;i<s.length;i++){h^=s.charCodeAt(i);h=Math.imul(h,16777619)}return h>>>0}
+function shingles(words,k){var set=new Set();for(var i=0;i+k<=words.length;i++)set.add(hash32(words.slice(i,i+k).join(" ")));if(!set.size&&words.length)set.add(hash32(words.join(" ")));return Uint32Array.from(set).sort()}
+function jacS(a,b){var i=0,j=0,n=0,la=a.length,lb=b.length;while(i<la&&j<lb){var x=a[i],y=b[j];if(x===y){n++;i++;j++}else if(x<y)i++;else j++}return n/(la+lb-n)}
+function signature(sh,A,B,K){var sig=new Uint32Array(K).fill(4294967295);for(var s=0;s<sh.length;s++){var x=sh[s];for(var i=0;i<K;i++){var h=Math.imul(x,A[i]);h^=h>>>13;h=(Math.imul(h,0x85ebca6b)+B[i])>>>0;if(h<sig[i])sig[i]=h}}return sig}
+function UF(n){var p=new Int32Array(n);for(var i=0;i<n;i++)p[i]=i;function f(x){while(p[x]!==x){p[x]=p[p[x]];x=p[x]}return x}return{u:function(a,b){a=f(a);b=f(b);if(a!==b)p[a]=b},labels:function(){var o=new Array(n);for(var i=0;i<n;i++)o[i]=f(i);return o}}}
+function C2(n){return n*(n-1)/2}
+function evaluate(lab,truth){
+  var ps={},ts={},ct={},k;
+  for(var i=0;i<lab.length;i++){var p=lab[i],t=truth[i];ps[p]=(ps[p]||0)+1;ts[t]=(ts[t]||0)+1;ct[p+"|"+t]=(ct[p+"|"+t]||0)+1}
+  var TP=0,P=0,T=0,g=0;for(k in ct)TP+=C2(ct[k]);for(k in ps){P+=C2(ps[k]);if(ps[k]>1)g++}for(k in ts)T+=C2(ts[k]);
+  var pr=P?TP/P:1,rc=T?TP/T:1;return{TP:TP,P:P,T:T,pr:pr,rc:rc,f1:pr+rc?2*pr*rc/(pr+rc):0,groups:g};
+}
+function truthArr(){return LAST.ids.map(function(id,i){return BM.over?(BM.over.has(id)?BM.over.get(id):"u"+id):LAST.truth[i]})}
+function ms(x){return x>=1000?(x/1000).toFixed(2)+" s":x.toFixed(0)+" ms"}
+function pct(x){return (x*100).toFixed(1)+"%"}
+async function runBench(){
+  var N=+$("#bn").value|0,k=+$("#bk").value|0,nb=+$("#bb").value|0,r=+$("#br").value|0,th=+$("#bth").value,verify=$("#bver").checked,K=nb*r,say=function(t){$("#bstat").textContent=t};
+  STRIP=$("#bstrip").checked;$("#brun").disabled=true;
+  try{
+    say("Generating "+N+" pages…");await tick();
+    var corpus=genCorpus(N,42),i,j;
+    $("#gt").value="id,cluster\n"+corpus.ids.map(function(id,x){return id+","+corpus.truth[x]}).join("\n");
+    var S=new Array(N),bpw=0,allw=0,artw=0,tw=0,t0=performance.now();
+    for(i=0;i<N;i++){
+      var d=extract(corpus.ids[i],corpus.html[i]),nm=normalize(d.raw),words=nm?nm.split(" "):[];
+      for(var q=0;q<words.length;q++){if(BPSET.has(words[q]))bpw++;else artw++}
+      allw+=words.length;tw+=corpus.nw[i];S[i]=shingles(words,k);
+      if(i%250===249){say("Extracting and shingling… "+Math.round(i/N*100)+"%");await tick()}
+    }
+    var tPrep=performance.now()-t0;
+    var ufB=UF(N),bpairs=[],tB=0,t=performance.now();
+    for(i=0;i<N;i++){
+      var a=S[i];for(j=i+1;j<N;j++){if(jacS(a,S[j])>=th){ufB.u(i,j);bpairs.push(i*N+j)}}
+      if(i%20===19){tB+=performance.now()-t;say("Brute force… "+Math.round(i/N*100)+"%");await tick();t=performance.now()}
+    }
+    tB+=performance.now()-t;
+    say("MinHash and LSH…");await tick();
+    var R2=rng(7),A=new Uint32Array(K),B=new Uint32Array(K);
+    for(i=0;i<K;i++){A[i]=(R2()*4294967296)|1;B[i]=R2()*4294967296}
+    t=performance.now();var sigs=new Array(N);
+    for(i=0;i<N;i++)sigs[i]=S[i].length?signature(S[i],A,B,K):null;
+    var tSig=performance.now()-t;t=performance.now();
+    var cand=new Set();
+    for(var b=0;b<nb;b++){
+      var m=new Map();
+      for(i=0;i<N;i++){if(!sigs[i])continue;var h=b+1;for(var rr=0;rr<r;rr++)h=Math.imul(h^sigs[i][b*r+rr],16777619);h=h>>>0;
+        var arr=m.get(h);if(arr){for(var z=0;z<arr.length;z++)cand.add(arr[z]*N+i);arr.push(i)}else m.set(h,[i])}
+    }
+    var tBkt=performance.now()-t;t=performance.now();
+    var ufL=UF(N),lfound=0;
+    cand.forEach(function(key){var x=Math.floor(key/N),y=key%N;if(!verify||jacS(S[x],S[y])>=th){ufL.u(x,y);lfound++}});
+    var tVer=performance.now()-t;
+    var missed=[];for(i=0;i<bpairs.length&&missed.length<5;i++){if(!cand.has(bpairs[i])){var x=Math.floor(bpairs[i]/N),y=bpairs[i]%N,J=jacS(S[x],S[y]);missed.push({a:corpus.ids[x],b:corpus.ids[y],J:J,p:1-Math.pow(1-Math.pow(J,r),nb)})}}
+    LAST={N:N,ids:corpus.ids,truth:corpus.truth,labB:ufB.labels(),labL:ufL.labels(),tB:tB,tPrep:tPrep,tSig:tSig,tBkt:tBkt,tVer:tVer,cand:cand.size,bfound:bpairs.length,lfound:lfound,missed:missed,nb:nb,r:r,K:K,th:th,verify:verify,strip:STRIP,leak:allw?bpw/allw:0,lost:tw?Math.max(0,1-artw/tw):0};
+    say("Done.");renderBench();
+  }catch(e){say("Benchmark failed: "+e.message)}
+  finally{STRIP=true;$("#brun").disabled=false}
+}
+function renderBench(){
+  var L=LAST,tr=truthArr(),eb=evaluate(L.labB,tr),el=evaluate(L.labL,tr),tL=L.tSig+L.tBkt+L.tVer,total=C2(L.N),mid=Math.pow(1/L.nb,1/L.r),pc=1-Math.pow(1-Math.pow(L.th,L.r),L.nb);
+  function row(n,time,cmp,f,e){return '<tr><td><b>'+n+'</b></td><td>'+ms(time)+'</td><td>'+cmp.toLocaleString()+'</td><td>'+f.toLocaleString()+'</td><td>'+pct(e.pr)+'</td><td>'+pct(e.rc)+'</td><td>'+pct(e.f1)+'</td><td>'+e.groups.toLocaleString()+'</td></tr>'}
+  var h='<div class="row" style="margin:14px 0"><div><div class="big">'+(L.tB/tL).toFixed(1)+'×</div><div class="words sans">speedup, LSH over brute force</div></div><div class="words sans" style="max-width:420px">LSH compared '+L.cand.toLocaleString()+' of '+total.toLocaleString()+' possible pairs ('+pct(1-L.cand/total)+' skipped).</div></div>';
+  h+='<div class="scroll sans"><table><tr><th>Method</th><th>Time</th><th>Pairs compared</th><th>Pairs matched</th><th>Precision</th><th>Recall</th><th>F1</th><th>Groups</th></tr>'
+   +row("Brute force",L.tB,total,L.bfound,eb)+row("MinHash + LSH",tL,L.cand,L.lfound,el)+'</table></div>';
+  h+='<p class="words sans">Precision and recall count pairs inside the groups that union-find produces, so transitive links count. LSH time is '+ms(L.tSig)+' for signatures, '+ms(L.tBkt)+' for bucketing and '+ms(L.tVer)+(L.verify?' for exact checks':' for unioning candidates unchecked')+'. Preparation (extraction and shingling, shared by both) took '+ms(L.tPrep)+'.</p>';
+  h+='<p class="words sans">'+L.K+' hash functions in '+L.nb+' bands of '+L.r+' rows. The S-curve midpoint is about '+pct(mid)+', and a pair at the threshold of '+L.th+' becomes a candidate with probability '+pct(pc)+', which sets the recall ceiling.</p>';
+  h+='<p class="words sans">Boilerplate ('+(L.strip?'stripped':'not stripped')+'): '+pct(L.leak)+' of extracted words are navigation or footer text, and '+pct(L.lost)+' of article words were lost.</p>';
+  if(L.missed.length){h+='<p class="words sans">Pairs that brute force found but LSH missed (evidence for the recall gap):</p><div class="words sans">'+L.missed.map(function(m){return '<div>'+m.a+' and '+m.b+': Jaccard '+m.J.toFixed(2)+', candidate probability '+pct(m.p)+'</div>'}).join("")+'</div>'}
+  $("#bout").innerHTML=h;
+}
+$("#brun").addEventListener("click",runBench);
+
+/* ===== Site navigation and LSH curve ===== */
+var VIEWS=["detector","benchmark","method"];
+function route(){
+  var h=(location.hash||"").slice(1);if(VIEWS.indexOf(h)<0)h="detector";
+  VIEWS.forEach(function(v){
+    $("#v-"+v).hidden=v!==h;
+    var a=document.querySelector('nav.tabs a[href="#'+v+'"]');
+    if(v===h)a.setAttribute("aria-current","page");else a.removeAttribute("aria-current");
+  });
+  window.scrollTo(0,0);
+}
+function drawCurve(){
+  var b=+$("#mb").value,r=+$("#mr").value;$("#mbv").textContent=b;$("#mrv").textContent=r;
+  var pts=[],i,X=function(s){return 50+s*540},Y=function(p){return 220-p*190};
+  for(i=0;i<=100;i++){var s=i/100;pts.push(X(s).toFixed(1)+","+Y(1-Math.pow(1-Math.pow(s,r),b)).toFixed(1))}
+  var mid=Math.pow(1/b,1/r),g='';
+  for(i=0;i<=4;i++){g+='<line class="cv-ax" x1="50" x2="590" y1="'+Y(i/4)+'" y2="'+Y(i/4)+'"/><text class="cv-t" x="8" y="'+(Y(i/4)+4)+'">'+(i*25)+'%</text>';g+='<text class="cv-t" x="'+(X(i/4)-10)+'" y="244">'+(i*25)+'%</text>'}
+  g+='<line class="cv-mid" x1="'+X(mid)+'" x2="'+X(mid)+'" y1="30" y2="220"/><text class="cv-t" x="'+(X(mid)+6)+'" y="42">midpoint '+Math.round(mid*100)+'%</text>';
+  g+='<polyline class="cv-line" points="'+pts.join(" ")+'"/><text class="cv-t" x="50" y="256">true similarity of the two articles → chance they are compared</text>';
+  $("#curve").innerHTML=g;
+}
+["mb","mr"].forEach(function(id){$("#"+id).addEventListener("input",drawCurve)});
+window.addEventListener("hashchange",route);route();drawCurve();
+$("#gtfile").addEventListener("change",function(e){
+  var f=e.target.files[0];if(!f)return;
+  f.text().then(function(t){var m=new Map();t.split(/\r?\n/).forEach(function(l,i){var p=l.split(",");if(p.length>=2&&p[0].trim()&&!(i===0&&p[0].trim().toLowerCase()==="id"))m.set(p[0].trim(),p[1].trim())});
+    BM.over=m;$("#bstat").textContent="Loaded "+m.size+" labels."+(LAST?" Scores updated.":" Run the benchmark to score them.");if(LAST)renderBench()});
+});
+</script>
+</body>
+</html>
